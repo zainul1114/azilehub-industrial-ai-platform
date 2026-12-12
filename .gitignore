@@ -1,0 +1,10 @@
+.env
+config/streamlit.toml
+config/realm.json
+__pycache__/
+
+*.pyc
+.venv/
+.env.*
+!.env.example
+*.log

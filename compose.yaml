@@ -1,0 +1,117 @@
+name: azilehub-industrial
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: azilehub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRES_DB: industrial
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U azilehub -d industrial']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  mlflow:
+    build: ./app
+    command: [sh, -c, 'mlflow server --host 0.0.0.0 --backend-store-uri "$DATABASE_URL" --serve-artifacts --artifacts-destination /artifacts']
+    environment: &db
+      DATABASE_URL: postgresql://azilehub:${POSTGRES_PASSWORD}@postgres:5432/industrial
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      postgres: {condition: service_healthy}
+    volumes: [artifacts:/artifacts]
+    ports: ['127.0.0.1:5000:5000']
+  trainer:
+    build: ./app
+    command: [python, train.py]
+    environment: *db
+    depends_on: [mlflow]
+    restart: 'no'
+  api:
+    build: ./app
+    command: [uvicorn, api:app, --host, 0.0.0.0, --port, '8000']
+    environment:
+      <<: *db
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      OTEL_SERVICE_NAME: industrial-api
+    depends_on: [mlflow]
+  portal:
+    extra_hosts: ["industrial.local:host-gateway"]
+    build: ./app
+    command: [streamlit, run, portal.py, --server.address=0.0.0.0]
+    environment:
+      <<: *db
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+    volumes: ['./config/streamlit.toml:/root/.streamlit/secrets.toml:ro']
+    ports: ['8501:8501']
+    depends_on: [api, keycloak]
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    command: [start-dev, --import-realm]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_HOSTNAME: http://industrial.local:8080
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+    volumes: [keycloak:/opt/keycloak/data, './config/realm.json:/opt/keycloak/data/import/realm.json:ro']
+    ports: ['8080:8080']
+  vllm:
+    image: vllm/vllm-openai:v0.8.5
+    profiles: [gpu]
+    command: [--model, '${MODEL}', --served-model-name, industrial-chat, --max-model-len, '4096']
+    gpus: all
+    ipc: host
+    volumes: [models:/root/.cache/huggingface]
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    profiles: [gpu]
+    command: [--config, /app/config.yaml, --port, '4000']
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+    volumes: ['./config/litellm.yaml:/app/config.yaml:ro']
+    depends_on: [vllm]
+  documentation-mcp:
+    build: ./app
+    command: [python, mcp_server.py, documentation]
+  industrial-mcp:
+    build: ./app
+    command: [python, mcp_server.py, industrial]
+    environment: *db
+  prometheus:
+    image: prom/prometheus:v3.3.0
+    volumes: ['./config/prometheus.yaml:/etc/prometheus/prometheus.yml:ro', 'prom:/prometheus']
+  loki:
+    image: grafana/loki:3.4.2
+    command: [-config.file=/etc/loki/local-config.yaml]
+    volumes: [loki:/loki]
+  jaeger:
+    image: jaegertracing/all-in-one:1.68.0
+    environment: {COLLECTOR_OTLP_ENABLED: 'true'}
+  alloy:
+    image: grafana/alloy:v1.8.2
+    command: [run, --server.http.listen-addr=0.0.0.0:12345, /etc/alloy/config.alloy]
+    volumes: ['./config/config.alloy:/etc/alloy/config.alloy:ro', '/var/run/docker.sock:/var/run/docker.sock:ro']
+  grafana:
+    image: grafana/grafana:12.0.0
+    volumes: [grafana:/var/lib/grafana, './config/datasources.yaml:/etc/grafana/provisioning/datasources/default.yaml:ro']
+    ports: ['127.0.0.1:3000:3000']
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    command: [--path.rootfs=/host]
+    volumes: ['/:/host:ro,rslave']
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    privileged: true
+    volumes: ['/:/rootfs:ro', '/var/run:/var/run:ro', '/sys:/sys:ro', '/var/lib/docker:/var/lib/docker:ro']
+  dcgm-exporter:
+    image: nvcr.io/nvidia/k8s/dcgm-exporter:4.1.1-4.0.4-ubuntu22.04
+    profiles: [gpu]
+    gpus: all
+volumes:
+  pg: {}
+  artifacts: {}
+  keycloak: {}
+  models: {}
+  prom: {}
+  loki: {}
+  grafana: {}

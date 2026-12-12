@@ -1,0 +1,8 @@
+model_list:
+  - model_name: industrial-chat
+    litellm_params:
+      model: openai/industrial-chat
+      api_base: http://vllm:8000/v1
+      api_key: local
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

@@ -1,0 +1,44 @@
+{
+  "realm": "azilehub",
+  "enabled": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "operator"
+      },
+      {
+        "name": "engineer"
+      },
+      {
+        "name": "admin"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "industrial-portal",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "replace-me",
+      "redirectUris": [
+        "http://industrial.local:8501/oauth2callback"
+      ],
+      "standardFlowEnabled": true,
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}
